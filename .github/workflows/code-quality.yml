@@ -1,0 +1,200 @@
+name: Code Quality Checks
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+  schedule:
+    - cron: '0 0 * * 0'  # Weekly on Sunday
+
+jobs:
+  security-scan:
+    name: Security Scanning
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    
+    - name: Install security tools
+      run: |
+        pip install bandit safety
+    
+    - name: Run Bandit security scan
+      working-directory: ./backend
+      run: |
+        bandit -r app -f json -o bandit-report.json || true
+        bandit -r app -f screen
+      continue-on-error: true
+    
+    - name: Check dependencies for vulnerabilities
+      working-directory: ./backend
+      run: |
+        safety check --json || true
+        safety check
+      continue-on-error: true
+    
+    - name: Upload security reports
+      uses: actions/upload-artifact@v3
+      if: always()
+      with:
+        name: security-reports
+        path: ./backend/bandit-report.json
+        retention-days: 30
+  
+  dependency-review:
+    name: Dependency Review
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Dependency Review
+      uses: actions/dependency-review-action@v3
+      with:
+        fail-on-severity: moderate
+  
+  code-coverage:
+    name: Code Coverage Enforcement
+    runs-on: ubuntu-latest
+    
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: testuser
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: testdb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+        cache: 'pip'
+    
+    - name: Install dependencies
+      working-directory: ./backend
+      run: |
+        pip install -r requirements.txt
+        pip install pytest-cov
+    
+    - name: Run tests with coverage
+      working-directory: ./backend
+      env:
+        DATABASE_URL: postgresql://testuser:testpass@localhost:5432/testdb
+        VECTOR_DB_PATH: ./test_data/chroma
+        JWT_SECRET_KEY: test-secret-key
+        MOCK_MODE: true
+      run: |
+        pytest tests/ --cov=app --cov-report=term --cov-report=xml --cov-fail-under=70
+    
+    - name: Coverage comment
+      uses: py-cov-action/python-coverage-comment-action@v3
+      if: github.event_name == 'pull_request'
+      with:
+        GITHUB_TOKEN: ${{ github.token }}
+        MINIMUM_GREEN: 80
+        MINIMUM_ORANGE: 70
+  
+  lint-summary:
+    name: Linting Summary
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+    
+    - name: Install linting tools
+      run: |
+        pip install flake8 pylint black isort mypy
+    
+    - name: Run flake8
+      working-directory: ./backend
+      run: flake8 app tests --count --statistics --format=html --htmldir=flake8-report || true
+      continue-on-error: true
+    
+    - name: Run pylint
+      working-directory: ./backend
+      run: pylint app --output-format=text --reports=y --exit-zero > pylint-report.txt
+      continue-on-error: true
+    
+    - name: Check import sorting
+      working-directory: ./backend
+      run: isort --check-only --diff app tests
+      continue-on-error: true
+    
+    - name: Type checking with mypy
+      working-directory: ./backend
+      run: mypy app --ignore-missing-imports --html-report mypy-report || true
+      continue-on-error: true
+    
+    - name: Upload lint reports
+      uses: actions/upload-artifact@v3
+      if: always()
+      with:
+        name: lint-reports
+        path: |
+          ./backend/flake8-report/
+          ./backend/pylint-report.txt
+          ./backend/mypy-report/
+        retention-days: 30
+  
+  documentation-check:
+    name: Documentation Check
+    runs-on: ubuntu-latest
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Check for documentation files
+      run: |
+        required_docs=("README.md" "GETTING_STARTED.md" "backend/README.md" "frontend/README.md")
+        missing_docs=()
+        
+        for doc in "${required_docs[@]}"; do
+          if [ ! -f "$doc" ]; then
+            missing_docs+=("$doc")
+          fi
+        done
+        
+        if [ ${#missing_docs[@]} -ne 0 ]; then
+          echo "Missing documentation files:"
+          printf '%s\n' "${missing_docs[@]}"
+          exit 1
+        fi
+        echo "All required documentation files present"
+    
+    - name: Check README quality
+      run: |
+        if [ $(wc -l < README.md) -lt 50 ]; then
+          echo "README.md seems too short (< 50 lines)"
+          exit 1
+        fi
+        echo "README.md has adequate content"
+    
+    - name: Validate Markdown
+      uses: DavidAnson/markdownlint-cli2-action@v13
+      with:
+        globs: '**/*.md'
+      continue-on-error: true
+

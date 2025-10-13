@@ -1,0 +1,80 @@
+name: Frontend Tests
+
+on:
+  push:
+    branches: [ main, develop ]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-tests.yml'
+  pull_request:
+    branches: [ main, develop ]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-tests.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    
+    strategy:
+      matrix:
+        node-version: [18.x, 20.x]
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Setup Node.js ${{ matrix.node-version }}
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ matrix.node-version }}
+        cache: 'npm'
+        cache-dependency-path: './frontend/package-lock.json'
+    
+    - name: Install dependencies
+      working-directory: ./frontend
+      run: npm ci
+    
+    - name: Lint with ESLint
+      working-directory: ./frontend
+      run: npm run lint --if-present || echo "No lint script found, skipping"
+    
+    - name: Type check with TypeScript
+      working-directory: ./frontend
+      run: npx tsc --noEmit
+    
+    - name: Run tests
+      working-directory: ./frontend
+      env:
+        CI: true
+        REACT_APP_API_URL: http://localhost:8000
+      run: npm test -- --coverage --watchAll=false
+    
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v3
+      with:
+        file: ./frontend/coverage/coverage-final.json
+        flags: frontend
+        name: frontend-coverage
+        fail_ci_if_error: false
+    
+    - name: Upload coverage artifacts
+      uses: actions/upload-artifact@v3
+      with:
+        name: frontend-coverage-report-${{ matrix.node-version }}
+        path: ./frontend/coverage/
+        retention-days: 30
+    
+    - name: Build frontend
+      working-directory: ./frontend
+      env:
+        REACT_APP_API_URL: http://localhost:8000
+      run: npm run build
+    
+    - name: Upload build artifacts
+      uses: actions/upload-artifact@v3
+      with:
+        name: frontend-build-${{ matrix.node-version }}
+        path: ./frontend/build/
+        retention-days: 7
+
