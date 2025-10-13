@@ -37,8 +37,17 @@ async def root():
 @app.on_event("startup")
 async def startup_event():
     """Initialize services on startup."""
+    from app.models.database import init_db
+    
     print(f"Starting {settings.APP_NAME} v{settings.APP_VERSION}")
     print(f"Mock Mode: {settings.MOCK_MODE}")
+    
+    # Initialize database tables
+    try:
+        init_db()
+        print("Database initialized successfully")
+    except Exception as e:
+        print(f"Warning: Database initialization failed: {e}")
     
 
 @app.on_event("shutdown")
@@ -47,10 +56,11 @@ async def shutdown_event():
     print(f"Shutting down {settings.APP_NAME}")
 
 
-# Import and include routers (will be added as we create them)
-# from app.routes import auth, documents, query, health
-# app.include_router(health.router, prefix="/health", tags=["Health"])
-# app.include_router(auth.router, prefix="/auth", tags=["Authentication"])
-# app.include_router(documents.router, prefix="/documents", tags=["Documents"])
-# app.include_router(query.router, prefix="/query", tags=["Query"])
+# Import and include routers
+from app.routes import auth, documents, query, health
+
+app.include_router(health.router, prefix="/health", tags=["Health"])
+app.include_router(auth.router, prefix="/auth", tags=["Authentication"])
+app.include_router(documents.router, prefix="/documents", tags=["Documents"])
+app.include_router(query.router, prefix="/query", tags=["Query"])
 
